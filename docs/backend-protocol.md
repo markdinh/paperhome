@@ -1,0 +1,39 @@
+# Backend protocol (client v0.4.15)
+
+The app is a Tizen web application using XMLHttpRequest. Configure the network origins with the build helper. Defaults: dashboard HTTP port 8080 and diagnostic HTTP port 8088 on the same host. A backend can use one port by overriding both ports.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/display/selected.png?schedule=1&t=<milliseconds>` | HTTP 200 with a PNG, at least 1,000 bytes; decoded dimensions must be 1440×2560 or 2560×1440. |
+| HEAD | `/display/selected.png?clock=<cycle>-<milliseconds>` | HTTP 200 with a fresh HTTP Date for corroborating the reference clock. |
+| GET | `/diagnostic?event=<URL-encoded log>&t=<milliseconds>` | Acknowledge with 2xx (404 is also treated as acknowledged). Requests time out after 5 seconds. |
+| GET | `/display/manual?t=<milliseconds>` | JSON manual-refresh policy/status; may report `{"enabled":false}`. |
+| POST | `/display/manual?t=<milliseconds>` | Start a manual render with the issued token as the raw string body. Return current policy/status JSON. |
+
+## Image response
+
+For clock correction, provide a valid RFC-compatible HTTP Date header generated at response time. The client rejects a stale response (positive Age), mismatched final response URL, request round-trip over 3 seconds, discrepant wall/monotonic timing, invalid dates and dates outside 2026–2099. Do not cache or redirect the response. The client can still display a valid image even if clock sampling fails. Use `Cache-Control: no-store`.
+
+Optional headers:
+- `X-PaperHome-Layout`: layout identifier for diagnostics.
+- `X-PaperHome-Wakes`: compact JSON array of epoch milliseconds. Each timestamp must align to a minute, and values must be strictly ordered with gaps between 30 minutes and 26 hours; length 3–80, serialized value at most 1,800 characters. Slots must be within 50 hours in the past and 12 days in the future. At least three must be more than two minutes ahead, the first within 26 hours, and the third within 80 hours. A new plan is accepted only after a successful image fetch and server clock sample. The last accepted plan is retained offline until insufficient future slots remain; the fixed local fallback is then used.
+
+If your deployment enforces cross-origin rules, ensure requests from the app can read Date, Age, X-PaperHome-Layout and X-PaperHome-Wakes, using suitable response headers for that origin. Don't enable unrestricted CORS for private content.
+
+## Manual refresh
+
+When a wake is classified as manual rather than scheduled/recovery, the app queries the manual endpoint. An HTTP 200 response of `{"enabled":false}` disables this feature and immediately falls back to the existing image download flow.
+
+To enable manual refresh, the initial GET must return:
+- `enabled`: boolean true
+- `wait`: integer from 15 to 90 (seconds)
+- `token`: string of exactly 32 characters
+- `state`: status string; `"running"` means rendering is underway
+
+If not already running, the app sends the token as the raw POST body. It polls the GET endpoint about every 3 seconds while state is running within the time budget. Non-running state, timeout, error or disabled response resumes the normal download. The app treats a valid existing image as independent of whether manual rendering succeeded.
+
+A conforming backend must enforce its own authorization, token lifetime and request limits; the client cannot establish the safety of the token implementation. Expose only on a trusted LAN.
+
+## Diagnostics
+
+Diagnostic GET messages contain timestamps, firmware API observations, alarm registrations, battery and clock measurements. The client queues up to 200 log entries locally, then drains upon acknowledgments. A successful drain is part of explicit sleep; missing or slow telemetry may lead to native auto-sleep rather than explicit sleep. A minimal backend can return HTTP 204 without logging. Avoid retaining private NTP settings, device data, URL query strings or access logs if not needed.

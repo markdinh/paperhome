@@ -1,0 +1,24 @@
+# Configured builds, signed packages and deployment artifacts
+/build/
+/dist/
+*.wgt
+sssp_config.xml
+author-signature.xml
+signature*.xml
+# Credentials and Tizen certificate profiles
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+.env
+.env.*
+profiles.xml
+# Local data and temporary files
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/

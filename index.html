@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<style>
+html,body {
+    margin:0;
+    padding:0;
+    width:100%;
+    height:100%;
+    overflow:hidden;
+    background:white;
+}
+#dashboard {
+    position:absolute;
+    width:100%;
+    height:100%;
+    object-fit:contain;
+}
+#fallback {
+    padding:60px;
+    font-family:sans-serif;
+    font-size:32px;
+}
+</style>
+</head>
+<body>
+<div id="fallback">PaperHome — waiting for dashboard</div>
+<img id="dashboard" style="display:none">
+<script src="settings.js"></script>
+<script src="clock.js"></script>
+<script src="prediction.js"></script>
+<script src="battery.js"></script>
+<script src="sleep.js"></script>
+<script>
+var VERSION = "0.4.15";
+var SERVER = PAPERHOME_CONFIG.telemetryUrl;
+var IMAGE = PAPERHOME_CONFIG.dashboardUrl;
+var KEY = "paperhome040";
+var CACHE = "paperhome412-image";
+var HOUR = 3600000;
+
+var LEAD = 60000;
+var FUTURE_PAIRS = 3;
+var ep, app;
+var busy = false;
+var ready = false;
+var recoveryAttempts = 0;
+var lastCycle = 0;
+var serverSample = null;
+var sending = false;
+
+var state = {
+    starts:0,
+    anchor:0,
+    pairs:[],
+    pending:[],
+    lastSuccess:null
+};
+
+try {
+    var saved = localStorage.getItem(KEY);
+    if (saved) state = JSON.parse(saved);
+} catch(e) {}
+
+function save() {
+    try {
+        localStorage.setItem(KEY, JSON.stringify(state));
+    } catch(e) {
+        console.log("State storage error: " + e);
+    }
+}
+
+function log(message) {
+    var line = new Date(homeNow()).toISOString() +
+        " v" + VERSION + " " + message;
+    console.log(line);
+    state.pending.push(line);
+    state.pending = state.pending.slice(-200);
+    save();
+    flush();
+}
+
+function flush() {
+    if (sending || !state.pending.length) return;
+    sending = true;
+    var entry = state.pending[0];
+    var xhr = new XMLHttpRequest();
+
+    function finish(ok) {
+        sending = false;
+        if (ok) {
+            if (state.pending[0] === entry) {
+                state.pending.shift();
+                save();
+            }
+            setTimeout(flush,100);
+        }
+    }
+
+    try {
+        xhr.open("GET",SERVER +
+            "/diagnostic?event=" +
+            encodeURIComponent(entry) +
+            "&t=" + Date.now(),true);
+        xhr.timeout = 5000;
+        xhr.onload = function() {
+            finish(xhr.status === 404 ||
+                (xhr.status >= 200 && xhr.status < 300));
+        };
+        xhr.onerror = function(){finish(false);};
+        xhr.ontimeout = function(){finish(false);};
+        xhr.send();
+    } catch(e) {
+        finish(false);
+    }
+}
+
+function validImage(img) {
+    return (img.naturalWidth===1440 && img.naturalHeight===2560) ||
+        (img.naturalWidth===2560 && img.naturalHeight===1440);
+}
+
+function showImage(src) {
+    var img = document.getElementById("dashboard");
+    img.src = src;
+    img.style.display = "block";
+    document.getElementById("fallback").style.display = "none";
+}
+
+function restoreImage() {
+    try {
+        var cached = localStorage.getItem(CACHE);
+        if (cached) {
+            showImage(cached);
+            log("Cached dashboard restored");
+            return true;
+        }
+    } catch(e) {
+        log("Cache restore error: " + e);
+    }
+    return false;
+}
+
+function wakeTime(date) {
+    return {
+        year:date.getFullYear(),
+        month:date.getMonth()+1,
+        day:date.getDate(),
+        hour:date.getHours(),
+        minute:date.getMinutes(),
+        second:date.getSeconds()
+    };
+}
+
+function hardwareValid(pair) {
+    try {
+        var actual = ep.getScheduleWakeupTime(pair.wake);
+        var expected = wakeTime(new Date(storedWake(pair)));
+        return actual && Object.keys(expected).every(function(k){
+            return actual[k] === expected[k];
+        });
+    } catch(e) {
+        return false;
+    }
+}
+
+function alarmValid(pair) {
+    try {
+        var a = tizen.alarm.get(pair.alarm);
+        if (pair.mode === "relative") {
+            var remaining = a.getRemainingSeconds();
+            return typeof remaining === "number" && remaining > 0 &&
+                Math.abs(remaining*1000 - (pair.at-homeNow())) < 5000;
+        }
+        var d = a.getNextScheduledDate();
+        return d && Math.abs(d.getTime()-pair.at) < 1000;
+    } catch(e) {
+        return false;
+    }
+}
+
+function createPair(at) {
+    var pair = {at:at,hardwareAt:plannedWake(at),wake:null,alarm:null,created:homeNow(),mode:"relative"};
+    state.pairs.push(pair);
+    save();
+    try {
+        var alarm;
+
+        var control = new tizen.ApplicationControl(
+            "http://tizen.org/appcontrol/operation/default",
+            null,null,null,
+            [new tizen.ApplicationControlData(
+                "paperhome-update",[String(at)]
+            )]
+        );
+
+        pair.delay = Math.max(1,Math.ceil((at-homeNow())/1000));
+        alarm = new tizen.AlarmRelative(pair.delay);
+        tizen.alarm.add(alarm,app.appInfo.id,control);
+        pair.alarm = alarm.id;
+        save();
+
+        pair.wake = ep.setScheduleWakeupTime(
+            wakeTime(new Date(pair.hardwareAt))
+        );
+        save();
+
+        if (!alarmValid(pair) || !hardwareValid(pair)) {
+            throw new Error("Wake pair verification failed");
+        }
+
+        log("VERIFIED PAIR: hardware=" + pair.wake +
+            " alarm=" + pair.alarm + " mode=relative delay=" + pair.delay +
+            " update=" + new Date(at).toLocaleString() +
+            " created=" + new Date(pair.created).toISOString() +
+            " hardwareTarget=" + new Date(pair.hardwareAt).toISOString());
+
+        return pair;
+
+    } catch(e) {
+        try {
+            if (pair.alarm !== null)
+                tizen.alarm.remove(pair.alarm);
+        } catch(ignore) {}
+
+        try {
+            if (pair.wake !== null)
+                ep.cancelScheduleWakeupTime(pair.wake);
+        } catch(ignore) {}
+
+        state.pairs.splice(state.pairs.indexOf(pair),1);
+        save();
+        throw e;
+    }
+}
+
+// Epoch milliseconds are supplied with the image. Preserve the last good plan offline.
+var offeredPlan = null;
+function acceptPlan(raw, now) {
+    if (!raw || raw.length>1800) return false;
+    var slots;
+    try { slots=JSON.parse(raw); } catch(e) { return false; }
+    if (!Array.isArray(slots) || slots.length<3 || slots.length>80) return false;
+    for (var i=0;i<slots.length;i++) {
+        var at=slots[i];
+        if (!Number.isFinite(at) || at%60000!==0 || at<now-50*HOUR || at>now+12*24*HOUR ||
+            (i && (at-slots[i-1]<30*60000 || at-slots[i-1]>26*HOUR))) return false;
+    }
+    var next=slots.filter(function(at){return at>now+120000;});
+    if (next.length<FUTURE_PAIRS || next[0]>now+26*HOUR || next[2]>now+80*HOUR) return false;
+    state.wakePlan=slots;
+    save();
+    log("WAKE PLAN accepted next="+new Date(next[0]).toISOString()+" slots="+slots.length);
+    return true;
+}
+
+function nextSlots(now) {
+    if (Array.isArray(state.wakePlan)) {
+        var upcoming=state.wakePlan.filter(function(at){return at>now+120000;});
+        if (upcoming.length>=FUTURE_PAIRS && upcoming[2]<=now+80*HOUR)
+            return upcoming.slice(0,FUTURE_PAIRS);
+    }
+    return fixedSlots(now);
+}
+
+function fixedSlots(now) {
+    var slots = [], day = new Date(now);
+    while (slots.length < FUTURE_PAIRS) {
+        [6,12,18].forEach(function(hour) {
+            var at = day.setHours(hour,10,0,0);
+            if (at > now + 120000 && slots.length < FUTURE_PAIRS) slots.push(at);
+        });
+        day.setDate(day.getDate()+1);
+    }
+    return slots;
+}
+
+function productionSlot(at) {
+    if (Array.isArray(state.wakePlan) && state.wakePlan.indexOf(at)!==-1) return true;
+    var d = new Date(at);
+    return [6,12,18].indexOf(d.getHours())!==-1 && d.getMinutes()===10 &&
+        d.getSeconds()===0 && d.getMilliseconds()===0;
+}
+
+// A fired hardware timer can disappear while its app alarm is still pending.
+function pendingSlot(now) {
+    return state.pairs.find(function(p) {
+        return productionSlot(p.at) && p.mode==="relative" &&
+            p.at>now && p.at-now<=(state.wakePlan ? 285000 : 235000) && alarmValid(p);
+    });
+}
+
+function capabilityInventory() {
+    if (state.inventoryVersion === VERSION) return;
+    var results = {};
+    ["epaper","timer","network","productinfo","tvinfo","widgetdata","systemcontrol","systeminfo","remotepower","systemdebug","deviced"].forEach(function(name) {
+        try {
+            var api = webapis[name];
+            if (!api) { results[name] = "unavailable"; return; }
+            if (typeof api.getVersion !== "function") { results[name] = "present; version untested"; return; }
+            results[name] = "version=" + JSON.stringify(api.getVersion());
+        } catch(e) { results[name] = String(e); }
+    });
+    log("CAPABILITY INVENTORY: " + JSON.stringify(results));
+    state.inventoryVersion = VERSION;
+    save();
+}
+
+var timerOffset = null;
+function timeDiagnostics() {
+    timerOffset = null;
+    incomingId = null;
+    forecast = sleepReading = null;
+    log("TIME JS: " + new Date().toISOString());
+    ["getCurrentTime", "getNTP", "getSystemTimeSyncTimeout"].forEach(function(name) {
+        try {
+            var timer = webapis.timer;
+            if (!timer || typeof timer[name] !== "function") {
+                log("TIME " + name + ": unavailable"); return;
+            }
+            var before = Date.now();
+            var value = timer[name]();
+            var midpoint = (before + Date.now()) / 2;
+            if (name === "getCurrentTime" && value) {
+                var local = new Date(value.year,value.month-1,value.day,
+                    value.hour,value.minute,value.second).getTime();
+                if (isFinite(local)) {
+                    timerOffset = (local-midpoint)/1000;
+                    log("CLOCK TIMER: samsung-minus-js=" + timerOffset.toFixed(2) + "s");
+                }
+            }
+            log("TIME " + name + ": " + JSON.stringify(value));
+        } catch(e) { log("TIME " + name + ": " + e); }
+    });
+    try {
+        var requested = app.getRequestedAppControl();
+        var data = requested && requested.appControl && requested.appControl.data;
+        log("APP CONTROL: " + JSON.stringify(data));
+        (data || []).forEach(function (item) {
+            if (item.key === "http://tizen.org/appcontrol/data/alarm_id" && item.value)
+                incomingId = String(item.value[0]);
+        });
+    } catch(e) { log("APP CONTROL unavailable: " + e); }
+}
+
+function validPair(p) {
+    return p.at > homeNow() &&
+        p.alarm !== null &&
+        p.wake !== null &&
+        alarmValid(p) && hardwareValid(p);
+}
+
+function removePair(p) {
+    try {
+        if (p.alarm !== null)
+            tizen.alarm.remove(p.alarm);
+    } catch(e) {}
+
+    try {
+        if (p.wake !== null)
+            ep.cancelScheduleWakeupTime(p.wake);
+    } catch(e) {}
+}
+
+function replenish() {
+    var desired = nextSlots(homeNow());
+    var imminent = pendingSlot(homeNow());
+    if (imminent && imminent.at < desired[0]) {
+        log("PRESERVE imminent relative alarm " + imminent.alarm);
+        return {total:1,production:0,imminent:true};
+    }
+
+    // Only prune spent or incomplete registrations before securing replacements.
+    state.pairs = state.pairs.filter(function(p) {
+        if (p.wake !== null && p.alarm !== null) return true;
+        removePair(p);
+        return false;
+    });
+    save();
+
+    // Create replacements before removing valid old alarms.
+    desired.forEach(function(at) {
+        var existing = state.pairs.find(function(p) {
+            return p.at===at && p.mode==="relative" && alarmValid(p);
+        });
+        try {
+            if (!existing) createPair(at);
+            else if (forecast.refresh || !hardwareValid(existing)) retarget(existing);
+        } catch(e) { log("PAIR ERROR: " + e); }
+    });
+
+    var production = [];
+    desired.forEach(function(at) {
+        var p = state.pairs.find(function(p) {
+            return p.at===at && p.mode==="relative" && validPair(p) &&
+                (!forecast.refresh || storedWake(p)===plannedWake(at));
+        });
+        if (p) production.push(p);
+    });
+
+    // Only retire old valid alarms after migration succeeds.
+    if (production.length === FUTURE_PAIRS) {
+        state.pairs = state.pairs.filter(function(p) {
+            if (production.indexOf(p) !== -1)
+                return true;
+
+            if (production.some(function(q){return q.wake===p.wake;})) p.wake=null;
+            if (production.some(function(q){return q.alarm===p.alarm;})) p.alarm=null;
+            removePair(p);
+            log("Retired obsolete wake pair: " +
+                new Date(p.at).toLocaleString());
+            return false;
+        });
+        save();
+    }
+
+    var verified = state.pairs.filter(validPair);
+
+    log("Verified future wake pairs: " + verified.length);
+    log("Production wake pairs: " + production.length);
+
+    verified.forEach(function(p) {
+        log("NEXT UPDATE: " +
+            new Date(p.at).toLocaleString() +
+            " hardware=" + p.wake +
+            " alarm=" + p.alarm +
+            " mode=" + (p.mode || "absolute") +
+            " hardwareTarget=" + new Date(storedWake(p)).toISOString() +
+            " ageSeconds=" + (p.created ? Math.round((homeNow()-p.created)/1000) : "unknown"));
+    });
+
+    return {
+        total:verified.length,
+        production:production.length
+    };
+}
+
+function clockCheck(xhr, sent, tick) {
+
+    try {
+        var received = Date.now();
+        serverSample = readServer(xhr,tick,sent);
+        var header = xhr.getResponseHeader("Date");
+        var server = Date.parse(header || "");
+
+        if (!isFinite(server)) {
+            log("CLOCK CHECK: server Date unavailable");
+            return;
+        }
+
+        var midpoint = (sent+received)/2;
+        var offset = (midpoint-server)/1000;
+
+        log("CLOCK CHECK: device-minus-server=" +
+            offset.toFixed(2) + "s RTT=" +
+            (received-sent) + "ms" + (timerOffset === null ? "" :
+            " estimated-samsung-minus-server=" + (timerOffset+offset).toFixed(2) + "s"));
+    } catch(e) {
+        log("CLOCK CHECK unavailable: " + e);
+    }
+}
+
+function download(attempt,done) {
+    log("Dashboard download attempt " + attempt);
+
+    var xhr = new XMLHttpRequest();
+    var finished = false;
+    var sent = Date.now(), tick = performance.now();
+
+    function finish(ok,message) {
+        if (finished) return;
+        finished = true;
+
+        if (ok) {
+            log(message);
+            done(true);
+        } else {
+            log(message);
+            if (attempt < 3) {
+                setTimeout(function(){
+                    download(attempt+1,done);
+                },3000);
+            } else {
+                done(false);
+            }
+        }
+    }
+
+    try {
+        xhr.open("GET",IMAGE+"?schedule=1&t="+Date.now(),true);
+        xhr.responseType = "blob";
+        xhr.timeout = 20000;
+
+        xhr.onload = function() {
+            clockCheck(xhr,sent,tick);
+            var layout = xhr.getResponseHeader("X-PaperHome-Layout");
+            log("DISPLAY layout=" + layout + " status=" + xhr.status);
+            if (xhr.status !== 200 ||
+                !xhr.response ||
+                xhr.response.size < 1000) {
+                finish(false,"Invalid image response: "+xhr.status);
+                return;
+            }
+
+            var reader = new FileReader();
+
+            reader.onerror = function(){
+                finish(false,"Image read failed");
+            };
+
+            reader.onload = function() {
+                var data = reader.result;
+                var probe = new Image();
+
+                probe.onerror = function(){
+                    finish(false,"Image decode failed");
+                };
+
+                probe.onload = function() {
+                    if (!validImage(probe)) {
+                        finish(false,"Unexpected image dimensions: "+
+                            probe.naturalWidth+"x"+probe.naturalHeight);
+                        return;
+                    }
+
+                    try {
+                        if (localStorage.getItem(CACHE) !== data) {
+                            localStorage.removeItem(CACHE);
+                            localStorage.setItem(CACHE,data);
+                            log("Dashboard cached locally");
+                        } else {
+                            log("Dashboard cache unchanged");
+                        }
+                    } catch(e) {
+                        log("WARNING: Image cache failed: "+e);
+                    }
+
+                    offeredPlan=xhr.getResponseHeader("X-PaperHome-Wakes");
+                    showImage(data);
+
+
+                    finish(true,"Dashboard updated successfully");
+                };
+
+                probe.src = data;
+            };
+
+            reader.readAsDataURL(xhr.response);
+        };
+
+        xhr.onerror = function(){
+            finish(false,"Dashboard server unreachable");
+        };
+
+        xhr.ontimeout = function(){
+            finish(false,"Dashboard download timed out");
+        };
+
+        xhr.send();
+
+    } catch(e) {
+        finish(false,"Download error: "+e);
+    }
+}
+
+
+function configureSleep() {
+    ep.setAutoSleepTime("5MIN");
+    var actual = String(ep.getAutoSleepTime());
+    if (actual !== "5" && actual !== "5MIN")
+        throw new Error("5MIN verification failed: " + actual);
+    log("AUTO SLEEP: 5 minutes verified");
+}
+
+var bootManual = false, hiddenAt = 0, hiddenPower = null;
+
+function powerSource() {
+    try { return webapis.deviced.getBatteryPowerSource(); }
+    catch(ignore) { return null; }
+}
+
+function manualCandidate(requested, now) {
+    if (!requested || incomingId != null) {
+        log("REFRESH PATH prepared (scheduled or recovery)");
+        return false;
+    }
+    var power = powerSource();
+    if (cyclePower && power && power !== cyclePower) {
+        log("REFRESH PATH prepared (power change)");
+        return false;
+    }
+    // Protect early hardware starts, delayed application alarms and recovery.
+    var near = state.pairs.some(function(p) {
+        return p.at-now <= 300000 && p.at-now >= -120000;
+    });
+    log("REFRESH PATH "+(near?"prepared (near alarm)":"manual")+" start="+state.starts);
+    return !near;
+}
+
+function refreshBeforeDownload() {
+    var start = performance.now(), deadline = start+90000, finished = false;
+    var url = IMAGE.slice(0,IMAGE.lastIndexOf("/"))+"/manual";
+    function finish(reason) {
+        if (finished) return;
+        finished = true;
+        log("MANUAL REFRESH "+reason+" elapsedMs="+Math.round(performance.now()-start));
+        fetchDashboard();
+    }
+    function request(phase, token) {
+        if (finished) return;
+        var left = deadline-performance.now();
+        if (left<100) return finish("wait limit");
+        var xhr = new XMLHttpRequest();
+        try {
+            xhr.open(token?"POST":"GET",url+"?t="+Date.now(),true);
+            xhr.timeout = Math.floor(Math.min(5000,left));
+            xhr.onerror=xhr.ontimeout=xhr.onabort=function(){finish("offline");};
+            xhr.onload=function(){
+                if (finished) return;
+                if (xhr.status!==200) return finish("HTTP "+xhr.status);
+                var p;
+                try { p=JSON.parse(xhr.responseText); }
+                catch(e) { return finish("invalid response"); }
+                if (!p || p.enabled!==true) return finish("disabled");
+                if (phase==="check") {
+                    if (!Number.isInteger(p.wait) || p.wait<15 || p.wait>90 ||
+                        typeof p.token!=="string" || p.token.length!==32) return finish("invalid policy");
+                    log("MANUAL REFRESH waitSeconds="+p.wait+" server="+p.state);
+                    deadline=start+p.wait*1000;
+                    if (p.state!=="running") return request("start",p.token);
+                }
+                if (p.state!=="running") return finish(p.state);
+                var delay=Math.min(3000,deadline-performance.now());
+                if (delay<=0) return finish("wait limit");
+                setTimeout(function(){ request("poll"); },delay);
+            };
+            xhr.send(token||null);
+        } catch(e) { finish("request unavailable"); }
+    }
+    log("MANUAL REFRESH checking server");
+    request("check");
+}
+
+function cycle(manual) {
+    if (busy || !ready) return;
+    cancelSleep("new cycle");
+    busy = true;
+    if (lastCycle) {
+        beginClock();
+        batteryStage("startup");
+    }
+    log("UPDATE CYCLE START");
+    serverSample = null;
+    offeredPlan = null;
+    timeDiagnostics();
+    capabilityInventory();
+    var pending = pendingSlot(homeNow());
+    waitingAlarm = pending ? pending.alarm : null;
+    if (pending) {
+        var delay = pending.at - homeNow() + 1000;
+        log("REFRESH PATH prepared (pending alarm)");
+        log("WAIT relative alarm=" + pending.alarm + " delayMs=" + delay);
+        setTimeout(fetchDashboard,delay);
+    } else if (manualCandidate(manual,homeNow())) refreshBeforeDownload();
+    else fetchDashboard();
+}
+
+function fetchDashboard() {
+    download(1,function(ok) {
+        if (!ok) log("Server unavailable; retaining previous dashboard");
+        synchronize(serverSample,function() {
+            if (ok) {
+                // Classify the incoming alarm against the old plan before migrating.
+                if (offeredPlan && serverSample && !acceptPlan(offeredPlan,homeNow()))
+                    log("WAKE PLAN rejected; keeping last verified schedule");
+                state.lastSuccess = homeNow();
+                save();
+            }
+            scheduleAfterSync(ok);
+        });
+    });
+}
+
+function scheduleAfterSync(ok) {
+    var result = {total:0,production:0};
+
+    try {
+        result = replenish();
+    } catch(e) {
+        log("Scheduling error: " + e);
+    }
+
+    if (result.imminent) {
+        var pending = pendingSlot(homeNow());
+        setTimeout(function() {
+            timeDiagnostics();
+            synchronize(serverSample,function(){ scheduleAfterSync(ok); });
+        }, pending ? pending.at-homeNow()+1000 : 1000);
+        return;
+    }
+    if (result.production < FUTURE_PAIRS &&
+        recoveryAttempts < 4) {
+
+        recoveryAttempts++;
+
+        log("Schedule recovery attempt " +
+            recoveryAttempts + "/4");
+
+
+        // Keep busy set until the retry starts.
+        setTimeout(function() { scheduleAfterSync(ok); },15000);
+
+        return;
+    }
+
+    if (result.total === 0) {
+        log("CRITICAL: no verified future wake pairs");
+    } else if (result.production < FUTURE_PAIRS) {
+        log("WARNING: incomplete production schedule");
+    }
+
+    recoveryAttempts = 0;
+
+
+    lastCycle = Date.now();
+    busy = false;
+    if (!ok || result.production !== FUTURE_PAIRS) {
+        log("UPDATE CYCLE COMPLETE; native auto sleep");
+        return;
+    }
+    log("UPDATE CYCLE COMPLETE; awaiting dashboard paint");
+    settleDashboard();
+}
+
+var initAttempts = 0;
+
+function initialize() {
+    try {
+        ep = webapis.epaper;
+        app = tizen.application.getCurrentApplication();
+
+        var reason=ep.isScheduledPlayBootReason();
+        bootManual=reason===0 || reason===false || reason==="0";
+        log("Scheduled boot reason: "+reason);
+
+        configureSleep();
+
+        ep.setNetworkStandby("OFF");
+        log("Network standby: " +
+            ep.getNetworkStandby());
+
+        setTimeout(function() {
+            ready = true;
+            cycle(bootManual);
+        },5000);
+
+    } catch(e) {
+        log("Initialization failed: " + e);
+
+        if (++initAttempts < 5) {
+            setTimeout(initialize,15000);
+        } else {
+            log("CRITICAL: initialization retry limit reached");
+        }
+    }
+}
+
+function recoveryEvent(reason,manual) {
+    if (!ready || busy) return;
+
+    // Ignore duplicate events immediately after an update.
+    if (Math.abs(Date.now()-lastCycle) < 120000) return;
+    beginClock();
+
+    var verified = state.pairs.filter(validPair);
+    var desired = nextSlots(homeNow());
+
+    var complete = desired.every(function(at) {
+        return verified.some(function(p) {
+            return p.at === at && p.mode === "relative";
+        });
+    });
+
+    var missed = state.pairs.some(function(p) {
+        return p.at <= homeNow() &&
+            (!state.lastSuccess ||
+             state.lastSuccess < p.at);
+    });
+
+    if (!complete || missed || manual) {
+        log("EVENT RECOVERY: " + reason);
+        cycle(manual);
+    }
+}
+
+state.starts++;
+save();
+
+try { localStorage.removeItem("paperhome040-image"); } catch(e) {}
+restoreImage();
+log("APPLICATION START #" + state.starts);
+batteryStage("startup");
+
+setTimeout(initialize,state.starts === 1 ? 15000 : 2000);
+
+document.addEventListener("visibilitychange",function() {
+    if (document.hidden) {
+        hiddenAt=Date.now();
+        hiddenPower=powerSource();
+    } else {
+        var power=powerSource();
+        var resumed=hiddenAt>0 && Date.now()-hiddenAt>10000;
+        hiddenAt=0;
+        recoveryEvent("visible",resumed && !(hiddenPower && power && hiddenPower!==power));
+    }
+});
+
+window.addEventListener("appcontrol",function() {
+    recoveryEvent("appcontrol");
+});
+
+window.addEventListener("online",function() {
+    flush();
+    recoveryEvent("network online");
+});
+
+</script>
+</body>
+</html>
