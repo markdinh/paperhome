@@ -16,6 +16,25 @@
     <tizen:metadata
         key="http://samsung.com/tv/metadata/application/epaper.support"
         value="true"/>
+    <!-- Lets the launcher start the app after every cold boot, including the Power button. -->
+    <tizen:metadata
+        key="http://samsung.com/tv/metadata/prelaunch.support"
+        value="true"/>
+    <tizen:metadata
+        key="http://tizen.org/metadata/settings/background.rendering.support"
+        value="5000"/>
+    <tizen:metadata
+        key="http://samsung.com/tv/metadata/disable.bgtimer.throttle"
+        value="true"/>
+    <tizen:metadata
+        key="http://samsung.com/tv/metadata/use.network"
+        value="false"/>
+    <tizen:metadata
+        key="http://samsung.com/tv/metadata/screen/orientation"
+        value="all"/>
+    <tizen:metadata
+        key="http://samsung.com/tv/metadata/discardable.memory.limit"
+        value="128"/>
 
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <tizen:privilege name="http://tizen.org/privilege/alarm"/>
