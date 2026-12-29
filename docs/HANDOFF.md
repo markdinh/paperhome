@@ -31,7 +31,7 @@ Legend: **[verified]** checked in this repo · **[reported]** from the Codex ses
 ## Next steps
 
 1. **Finish the client migration:** run `tests/test_cache_browser.py` where Playwright and Chrome are available. Have the maintainer build a package from this branch with `tools/configure.py` and private origins, then compare it file by file with the deployed 0.4.19 WGT. Only `settings.js` and the `index.html` origin lines should differ. Don't install on any device as part of the migration.
-2. **Decide on the legacy-ack fix:** 0.4.19 accepts only 200 or 404 for legacy `GET /diagnostic`, while 0.4.15 accepted any 2xx. A server that answers 204 (the public server preview does) won't drain a 0.4.19 client that has fallen back to legacy mode. The options are to make servers answer 200 (done in the demo server) or to restore "any 2xx" in the next client release. That would be a device-code change, so it needs testing on a real display.
+2. **Legacy-ack compatibility:** 0.4.19 accepts only 200 or 404 for legacy `GET /diagnostic`, while 0.4.15 accepted any 2xx. **Server side resolved 2026-12-29 [verified]:** PaperHome Server 2.5.0 on `migration/unified-codebase` answers 200 and also accepts `POST /diagnostic-batch` (with tests), and the demo server does the same. Still optional: restore "any 2xx" in a future client release for third-party backends. That's a device-code change, so it needs testing on a real display.
 3. When ready, publish (push, release notes, PR #2 reply and close). Maintainer approval only.
 4. Battery consumption and clock drift evaluation, done separately from other changes.
 5. Deferred: hide the four-dot startup screen if Samsung offers a supported option.
