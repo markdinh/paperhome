@@ -33,8 +33,9 @@ html,body {
 <script src="prediction.js"></script>
 <script src="battery.js"></script>
 <script src="sleep.js"></script>
+<script src="cache.js"></script>
 <script>
-var VERSION = "0.4.15";
+var VERSION = "0.4.19";
 var SERVER = PAPERHOME_CONFIG.telemetryUrl;
 var IMAGE = PAPERHOME_CONFIG.dashboardUrl;
 var KEY = "paperhome040";
@@ -66,55 +67,61 @@ try {
 
 function save() {
     try {
-        localStorage.setItem(KEY, JSON.stringify(state));
+        localStorage.setItem(KEY, JSON.stringify(state)); persisted=true;
     } catch(e) {
-        console.log("State storage error: " + e);
+        persisted=false; console.log("State storage error: " + e);
     }
 }
 
+// Queue first. A 204 acknowledges the whole batch. An older host can still
+// receive individual GET events during a server rollback.
+var legacyLogs=false, flushTimer, cachedSource=null, persisted=true;
+var timing={}, verbose=false;
+try { verbose=localStorage.getItem("paperhome.verbose")==="1"; } catch(ignore) {}
+function tickNow(){return typeof performance==="undefined"?Date.now():performance.now();}
+function newMetrics(){
+    timing={began:tickNow(), attempts:0};
+}
+newMetrics();
 function log(message) {
-    var line = new Date(homeNow()).toISOString() +
-        " v" + VERSION + " " + message;
+    if (!verbose && /^(TIME JS:|TIME get\w+: (?:\{|\d)|NEXT UPDATE:|APP CONTROL:|MANUAL REFRESH waitSeconds=|Production wake pairs:|Network standby:)/.test(message)
+            && !/fail|error|unavailable/i.test(message)) return;
+    var line=new Date(homeNow()).toISOString()+" v"+VERSION+" "+message;
     console.log(line);
-    state.pending.push(line);
-    state.pending = state.pending.slice(-200);
+    state.pending.push(line.slice(0,3500));
+    state.pending=state.pending.slice(-200);
     save();
-    flush();
+    if (!flushTimer) flushTimer=setTimeout(flush,350);
 }
-
 function flush() {
-    if (sending || !state.pending.length) return;
-    sending = true;
-    var entry = state.pending[0];
-    var xhr = new XMLHttpRequest();
-
-    function finish(ok) {
-        sending = false;
-        if (ok) {
-            if (state.pending[0] === entry) {
-                state.pending.shift();
-                save();
-            }
-            setTimeout(flush,100);
+    clearTimeout(flushTimer); flushTimer=null;
+    if(sending || !state.pending.length)return;
+    var entries=state.pending.slice(0,legacyLogs?1:24);
+    var xhr=new XMLHttpRequest();
+    sending=true;
+    function finish(ok){
+        sending=false;
+        if(!ok)return;
+        // The queue may have evicted older entries while this was in flight.
+        if(entries.every(function(v,i){return state.pending[i]===v;})){
+            state.pending.splice(0,entries.length);
+            save();
         }
+        if(state.pending.length)setTimeout(flush,100);
     }
-
-    try {
-        xhr.open("GET",SERVER +
-            "/diagnostic?event=" +
-            encodeURIComponent(entry) +
-            "&t=" + Date.now(),true);
-        xhr.timeout = 5000;
-        xhr.onload = function() {
-            finish(xhr.status === 404 ||
-                (xhr.status >= 200 && xhr.status < 300));
+    try{
+        xhr.open(legacyLogs?"GET":"POST",SERVER+(legacyLogs?
+            "/diagnostic?event="+encodeURIComponent(entries[0])+"&t="+Date.now():"/diagnostic-batch"),true);
+        xhr.timeout=4000;
+        xhr.onload=function(){
+            if(!legacyLogs && [404,501].indexOf(xhr.status)>=0){
+                legacyLogs=true; sending=false; flush(); return;
+            }
+            finish(legacyLogs?(xhr.status===404||xhr.status===200):xhr.status===204);
         };
-        xhr.onerror = function(){finish(false);};
-        xhr.ontimeout = function(){finish(false);};
-        xhr.send();
-    } catch(e) {
-        finish(false);
-    }
+        xhr.onerror=xhr.ontimeout=function(){finish(false);};
+        xhr.send(legacyLogs?null:JSON.stringify(entries));
+    }catch(e){finish(false);}
 }
 
 function validImage(img) {
@@ -127,20 +134,6 @@ function showImage(src) {
     img.src = src;
     img.style.display = "block";
     document.getElementById("fallback").style.display = "none";
-}
-
-function restoreImage() {
-    try {
-        var cached = localStorage.getItem(CACHE);
-        if (cached) {
-            showImage(cached);
-            log("Cached dashboard restored");
-            return true;
-        }
-    } catch(e) {
-        log("Cache restore error: " + e);
-    }
-    return false;
 }
 
 function wakeTime(date) {
@@ -463,6 +456,8 @@ function clockCheck(xhr, sent, tick) {
 }
 
 function download(attempt,done) {
+    timing.attempts=attempt;
+    if(attempt===1)timing.prepareMs=Math.round(tickNow()-timing.began)-timing.initMs;
     log("Dashboard download attempt " + attempt);
 
     var xhr = new XMLHttpRequest();
@@ -504,6 +499,7 @@ function download(attempt,done) {
                 return;
             }
 
+            timing.downloadMs=Math.round(tickNow()-tick);
             var reader = new FileReader();
 
             reader.onerror = function(){
@@ -525,21 +521,17 @@ function download(attempt,done) {
                         return;
                     }
 
-                    try {
-                        if (localStorage.getItem(CACHE) !== data) {
-                            localStorage.removeItem(CACHE);
-                            localStorage.setItem(CACHE,data);
-                            log("Dashboard cached locally");
-                        } else {
-                            log("Dashboard cache unchanged");
-                        }
-                    } catch(e) {
-                        log("WARNING: Image cache failed: "+e);
-                    }
-
                     offeredPlan=xhr.getResponseHeader("X-PaperHome-Wakes");
+                    timing.decodeMs=Math.round(tickNow()-tick)-timing.downloadMs;
+                    timing.image=xhr.getResponseHeader("X-PaperHome-Image");
+                    liveDashboard = true;
+                    cachedSource=null;
                     showImage(data);
-
+                    if (restoredURL) {
+                        URL.revokeObjectURL(restoredURL);
+                        restoredURL = null;
+                    }
+                    saveDashboard(xhr.response, layout);
 
                     finish(true,"Dashboard updated successfully");
                 };
@@ -648,9 +640,11 @@ function cycle(manual) {
     cancelSleep("new cycle");
     busy = true;
     if (lastCycle) {
+        newMetrics();
         beginClock();
         batteryStage("startup");
     }
+    timing.initMs=Math.round(tickNow()-timing.began);
     log("UPDATE CYCLE START");
     serverSample = null;
     offeredPlan = null;
@@ -726,12 +720,14 @@ function scheduleAfterSync(ok) {
 
     lastCycle = Date.now();
     busy = false;
-    if (!ok || result.production !== FUTURE_PAIRS) {
+    var cachedOnly=!ok && cachedSource && document.getElementById("dashboard").src===cachedSource;
+    if ((!ok && !cachedOnly) || result.production !== FUTURE_PAIRS) {
+        log("CYCLE OUTCOME "+JSON.stringify({result:ok?"fresh":cachedOnly?"cached":"failed",attempts:timing.attempts}));
         log("UPDATE CYCLE COMPLETE; native auto sleep");
         return;
     }
     log("UPDATE CYCLE COMPLETE; awaiting dashboard paint");
-    settleDashboard();
+    settleDashboard(!ok);
 }
 
 var initAttempts = 0;

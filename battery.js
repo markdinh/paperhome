@@ -63,6 +63,9 @@ function batteryStage(stage) {
             if (stage === "post-render" && cyclePower !== report.powerSource) cyclePower = null;
             if (stage === "pre-sleep") recordBaseline(report.powerSource);
         } catch (e) { report.predictionError = String(e); }
+        if(stage==="startup")timing.initial=report.percent;
+        if(stage==="post-render" && !verbose && cyclePower && report.percent===timing.initial &&
+            typeof report.percent==="number" && !report.predictionError)return;
         log("BATTERY CHECK " + JSON.stringify(report));
     } catch (e) { state.dischargeSample = null; console.warn("Battery diagnostic skipped", e); }
 }

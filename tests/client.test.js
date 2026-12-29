@@ -13,7 +13,7 @@ function client() {
         performance: {now: () => 1000},
         setTimeout() {}
     });
-    for (const file of ['settings.js','clock.js','prediction.js','battery.js','sleep.js']) {
+    for (const file of ['settings.js','clock.js','prediction.js','battery.js','sleep.js','cache.js']) {
         vm.runInContext(read(file), ctx, {filename:file});
     }
     const html = read('index.html');

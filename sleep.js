@@ -1,7 +1,7 @@
 // Browser paint is a proxy. The panel does not report physical refresh completion.
 var cancelSleep = function () {};
 
-function settleDashboard() {
+function settleDashboard(cachedOnly) {
     var img = document.getElementById("dashboard");
     var source = img.src;
     var stopped = false, timer, paintTime;
@@ -32,17 +32,27 @@ function settleDashboard() {
         if (!safe()) return stop("image or wake schedule changed");
         if (!verifySleepClock()) return stop("clock or wake schedule uncertain");
         batteryStage("pre-sleep");
+        timing.result=cachedOnly?"cached":"fresh";
+        timing.awakeMs=Math.round(tickNow()-timing.began);
+        timing.settleMs=Math.round(tickNow()-paintTime);
+        delete timing.began;
+        log("CYCLE OUTCOME "+JSON.stringify(timing));
         log("CYCLE " + JSON.stringify({start:state.starts,alarm:incomingId || waitingAlarm,
             scheduled:forecast && forecast.scheduled,offsetMs:sleepReading && sleepReading.offset,
             next:nextSlots(homeNow()),power:cyclePower,paintAgeMs:performance.now()-paintTime}));
         log("EXPLICIT SLEEP REQUEST pending log flush");
+        flush();
         var deadline = performance.now() + 5000;
         function drain() {
             if (stopped) return;
             if (sending || state.pending.length) {
-                if (performance.now() >= deadline) return stop("log flush timeout");
+                if (performance.now() >= deadline) {
+                    // A diagnostics outage must not cost five minutes on a cached wake.
+                    if (!cachedOnly || !persisted) return stop("log flush timeout");
+                } else {
                 timer = setTimeout(drain,100);
                 return;
+                }
             }
             if (!safe()) return stop("wake or display state changed");
             stop();
@@ -59,7 +69,7 @@ function settleDashboard() {
         paintTime = performance.now();
         timer = setTimeout(requestSleep,30000);
         batteryStage("post-render");
-        log("DASHBOARD PAINT; settling 30 seconds");
+        log(cachedOnly?"CACHE PAINT; settling 30 seconds":"DASHBOARD PAINT; settling 30 seconds");
     }
     function frames() {
         if (stopped) return;

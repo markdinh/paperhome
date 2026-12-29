@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -15,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILES = ("index.html", "config.xml", "settings.js", "battery.js",
-             "clock.js", "prediction.js", "sleep.js")
+             "clock.js", "prediction.js", "sleep.js", "cache.js")
 
 def run(*args):
     return subprocess.run([sys.executable, *map(str, args)], cwd=ROOT,
@@ -71,6 +72,15 @@ class ToolsTest(unittest.TestCase):
             self.assertNotEqual(run("tools/deployment.py", unsigned, "--revision", 1,
                                     "--output", dist).returncode, 0)
 
+    def test_build_includes_every_loaded_script(self):
+        html = (ROOT / "index.html").read_text()
+        loaded = {src for src in re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html, re.I)
+                  if not src.startswith("$")}
+        self.assertTrue(loaded)
+        self.assertLessEqual(loaded, set(APP_FILES))
+        manifest = ET.parse(ROOT / "config.xml").getroot().get("version")
+        self.assertEqual(re.search(r'var VERSION = "([^"]+)"', html).group(1), manifest)
+
     def test_manifest_and_scripts(self):
         ET.parse(ROOT / "config.xml")
         for script in ROOT.glob("*.js"):
@@ -116,7 +126,16 @@ class ToolsTest(unittest.TestCase):
                     self.assertEqual(response.status, 200)
                     self.assertEqual(response.read(), b"")
                 with urllib.request.urlopen(url+"/diagnostic?event=test") as response:
+                    self.assertEqual(response.status, 200)
+                batch = urllib.request.Request(url+"/diagnostic-batch", method="POST",
+                                               data=json.dumps(["line 1", "line 2"]).encode())
+                with urllib.request.urlopen(batch) as response:
                     self.assertEqual(response.status, 204)
+                bad = urllib.request.Request(url+"/diagnostic-batch", method="POST", data=b'{"a":1}')
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(bad)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
                 with urllib.request.urlopen(url+"/display/manual") as response:
                     self.assertEqual(json.load(response), {"enabled": False})
             finally:

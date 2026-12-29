@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILES = ("index.html", "config.xml", "settings.js", "battery.js",
-             "clock.js", "prediction.js", "sleep.js")
+             "clock.js", "prediction.js", "sleep.js", "cache.js")
 
 def validate_host(host):
     try:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Minimal static-image backend for development on a trusted network."""
 import argparse
+import json
 import struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,7 +27,7 @@ def main():
             self.send_header("Cache-Control", "no-store")
             # This deliberately serves non-private demo data only.
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Expose-Headers", "Date, Age, X-PaperHome-Layout, X-PaperHome-Wakes")
+            self.send_header("Access-Control-Expose-Headers", "Date, Age, X-PaperHome-Layout, X-PaperHome-Wakes, X-PaperHome-Image")
             self.end_headers()
             if self.command != "HEAD" and body:
                 self.wfile.write(body)
@@ -36,14 +37,34 @@ def main():
             if path == "/display/selected.png":
                 self.respond(200, image, "image/png")
             elif path == "/diagnostic":
-                # Acknowledge without storing diagnostic messages.
-                self.respond(204)
+                # Legacy per-message diagnostics. Acknowledge with 200, not 204:
+                # clients from 0.4.19 accept only 200 or 404 for this fallback.
+                self.respond(200)
             elif path == "/display/manual":
                 self.respond(200, b'{"enabled":false}', "application/json")
             else:
                 self.respond(404, b"Not found")
 
         do_HEAD = do_GET
+
+        def do_POST(self):
+            path = urlsplit(self.path).path
+            if path != "/diagnostic-batch":
+                self.respond(404, b"Not found")
+                return
+            # Batched diagnostics (client 0.4.19+): a JSON array of log lines.
+            # 204 acknowledges the whole batch. Nothing is stored.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 262144:
+                    raise ValueError("size")
+                entries = json.loads(self.rfile.read(length))
+                if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+                    raise ValueError("shape")
+            except ValueError:
+                self.respond(400, b"Expected a JSON array of strings")
+                return
+            self.respond(204)
 
         def log_message(self, fmt, *args):
             # Do not print telemetry query strings or client addresses.
