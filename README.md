@@ -102,6 +102,14 @@ None of these emulate Samsung firmware or validate hardware wakeups, certificate
 
 The client uses plain HTTP and has no transport authentication. Restrict it to a trusted, access-controlled LAN; do not expose dashboard, diagnostics or manual-refresh endpoints to the public internet. The HTTP time reference is not authenticated, so a compromised network or server could affect the display clock and schedule. Diagnostic messages can include clock/power information, wake targets, device API capabilities, NTP configuration and application-control data; treat them as private operational data and avoid storing them unnecessarily. The display caches the dashboard in local storage, which can contain household information; clear the app data before transferring ownership. The manual-refresh token is issued by the backend and is not itself proof of authentication or authorization.
 
+## Acknowledgements
+
+- **[Tesserae for the EM32DX](https://github.com/partridgeworks/tesserae.em32dx)** by Carl Partridge (MIT), and his write-up [A 32-inch e-paper photo noticeboard on the EM32DX](https://partridge.works/a-32-inch-e-paper-photo-noticeboard-on-the-em32dx/). Its launcher metadata informed how 0.4.19 starts after every boot, including a Power-button press. Its license and notices are kept in [`notices/`](notices/) and copied into every configured build.
+- **[Frame](https://github.com/artRybka/Frame)** by artRybka (MIT), whose documented EM32DX power and wake behaviour Tesserae builds on.
+- **@jpaulgale**, for the boot-start report and patch in [PR #2](https://github.com/markdinh/paperhome/pull/2).
+
+PaperHome was developed independently; these projects informed the specific behaviour noted above.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Samsung and Tizen runtime APIs, SDKs and signing tools remain subject to their own terms; they are not redistributed here.

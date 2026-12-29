@@ -30,7 +30,9 @@ class ToolsTest(unittest.TestCase):
             result = run("tools/configure.py", "example.test", "--telemetry-port",
                          1234, "--dashboard-port", 5678, "--output", target)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual({p.name for p in target.iterdir()}, set(APP_FILES))
+            self.assertEqual({p.name for p in target.iterdir()}, set(APP_FILES) | {"notices"})
+            for notice in (ROOT / "notices").iterdir():
+                self.assertEqual((target / "notices" / notice.name).read_bytes(), notice.read_bytes())
             xml = ET.parse(target / "config.xml")
             origins = {p.attrib["origin"] for p in
                        xml.findall("{http://www.w3.org/ns/widgets}access")}

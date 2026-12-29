@@ -4,6 +4,7 @@ import argparse
 import ipaddress
 import json
 import re
+import shutil
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -64,6 +65,8 @@ def main():
                                        json.dumps(config, indent=4) + ";\n")
         else:
             (output / name).write_bytes((ROOT / name).read_bytes())
+    # Third-party license and notices travel with every package.
+    shutil.copytree(ROOT / "notices", output / "notices")
     print("Unsigned application:", output)
     print("Telemetry:", telemetry)
     print("Dashboard:", dashboard)
