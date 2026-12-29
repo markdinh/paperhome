@@ -2,7 +2,7 @@
 
 An experimental Tizen application for Samsung E-Paper displays (EM32DX / 32-inch EMDX). It downloads a rendered dashboard, preserves the last good image, schedules future updates, compensates for clock drift, monitors battery state and requests sleep once the next wake targets and displayed image have been checked.
 
-**Source preview:** application version **0.4.19**. This is a source release of a working personal deployment, not a pre-signed Samsung application. The maintainer's 0.4.19 build is running as a trial on one EM32DX display, with 0.4.18 as the stable release on another. Each signed package is built from these modules with private origins through `tools/configure.py`. Other firmware and display models are unverified. This project is independent of Samsung.
+**Version 0.4.19** ([release notes](https://github.com/markdinh/paperhome/releases/tag/v0.4.19)). This is a source release of a working personal deployment, not a pre-signed Samsung application. The maintainer's 0.4.19 build is running as a trial on one EM32DX display, with 0.4.18 as the stable release on another. Each signed package is built from these modules with private origins through `tools/configure.py`. Other firmware and display models are unverified. This project is independent of Samsung.
 
 ## What it does
 
@@ -22,7 +22,7 @@ An experimental Tizen application for Samsung E-Paper displays (EM32DX / 32-inch
 - A supported Samsung E-Paper display, tested lineage EM32DX. Device firmware, signing privileges and deployment support vary.
 - Samsung Tizen development/signing tools supporting the `tv-samsung` profile and required Tizen version 8.0. The manifest requests Samsung device-control privileges; a compatible certificate profile is necessary.
 - Python 3.9+ for the packaging helpers; Node.js for optional host-side validation.
-- A trusted LAN dashboard server. PaperHome Server is intended as a separate repository. A minimal static demo backend is supplied below; it is **not** the full PaperHome rendering engine.
+- A trusted LAN dashboard server. The full renderer is [PaperHome Server](https://github.com/markdinh/paperhome-server) (2.5.0 pairs with this release). A minimal static demo backend is supplied below; it is **not** the full PaperHome rendering engine.
 
 ## 1. Configure the client
 
