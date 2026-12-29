@@ -2,18 +2,20 @@
 
 An experimental Tizen application for Samsung E-Paper displays (EM32DX / 32-inch EMDX). It downloads a rendered dashboard, preserves the last good image, schedules future updates, compensates for clock drift, monitors battery state and requests sleep once the next wake targets and displayed image have been checked.
 
-**Source preview:** application version **0.4.15**; first public release tag intended as **v0.1.0-preview**. This is a source release derived from a working personal deployment, not a pre-signed Samsung application. The portable configuration and host-side tools have automated checks; the modified package has not yet been signed or tested on a physical display. Other firmware and display models are unverified. This project is independent of Samsung.
+**Source preview:** application version **0.4.19**. This is a source release of a working personal deployment, not a pre-signed Samsung application. The maintainer's 0.4.19 build is running as a trial on one EM32DX display, with 0.4.18 as the stable release on another. Each signed package is built from these modules with private origins through `tools/configure.py`. Other firmware and display models are unverified. This project is independent of Samsung.
 
 ## What it does
 
 - Fetches a PNG in portrait (1440 × 2560) or landscape (2560 × 1440) orientation.
-- Stores the last decoded image and a small scheduling state in local storage; retains the cached dashboard when the network is unavailable.
+- Keeps the last good image in IndexedDB (`cache.js`), in two slots (an older backup frame is kept only for the same layout) with recovery from a corrupt slot, and shows it immediately on wake and when the network is unavailable. Scheduling state and pending diagnostics stay in local storage.
 - Registers three future wake pairs: a native e-paper hardware wake and a relative Tizen application alarm. Replacements are verified before obsolete wake registrations are retired.
 - Uses the server HTTP Date header, with timing and consistency checks, to estimate the reference clock. A device OSD clock correction is attempted only under the existing commissioning, daily or emergency correction policy and after accepting an online reference.
 - Estimates firmware clock drift and adjusts wake targets. The initial coefficients were tuned against observed behavior on the original deployment; they are not guarantees for other units.
 - Accepts an optional server-supplied schedule. Otherwise uses 06:10, 12:10 and 18:10 in the display's local time.
-- Samples battery level and power source at startup, after rendering and before explicit sleep.
-- Sets a five-minute native auto-sleep fallback and turns off network standby. Explicit sleep waits for a successfully decoded image, paint proxy, 30-second settling period, verified wake schedule, clock check and diagnostic queue flush.
+- Samples battery level and power source at startup, after rendering and before explicit sleep. The post-render report is skipped when nothing changed.
+- Queues diagnostics locally and sends them in batches of up to 24 (`POST /diagnostic-batch`), falling back to per-message `GET /diagnostic` for older servers. Each cycle ends with a structured `CYCLE OUTCOME` record (timings, attempts, image identifier).
+- Declares launcher metadata so the app starts after every boot, including a Power-button press.
+- Sets a five-minute native auto-sleep fallback and turns off network standby. Explicit sleep waits for a successfully decoded image, paint proxy, 30-second settling period, verified wake schedule, clock check and diagnostic queue flush. If the download fails but the cached image is on screen, the app still settles and sleeps, and doesn't wait on an unreachable diagnostics server once the queue is safely stored.
 
 ## Requirements
 
@@ -77,7 +79,7 @@ For a development-only test without the full server, supply a non-private PNG of
 python3 tools/demo_server.py /path/to/demo.png --bind YOUR_SERVER_IPV4 --port 8080
 ```
 
-Configure the app with both ports set to 8080 as shown above. This simple in-memory server supplies the image and HTTP Date, acknowledges diagnostic messages without recording them, and disables manual rendering. It does not supply a custom wake plan, so the client uses its fixed schedule. It binds to loopback by default; explicitly choose an appropriate LAN interface for an actual display. Use only non-private demo images. Not an authenticated or production-grade server.
+Configure the app with both ports set to 8080 as shown above. This simple in-memory server supplies the image and HTTP Date, acknowledges batched and legacy diagnostic messages without recording them, and disables manual rendering. It does not supply a custom wake plan, so the client uses its fixed schedule. It binds to loopback by default; explicitly choose an appropriate LAN interface for an actual display. Use only non-private demo images. Not an authenticated or production-grade server.
 
 For integration with your own renderer see [Backend protocol](docs/backend-protocol.md) and [Scheduling and power behavior](docs/scheduling.md).
 
@@ -85,10 +87,16 @@ For integration with your own renderer see [Backend protocol](docs/backend-proto
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test tests/client.test.js
+node --test 'tests/*.test.js'
 ```
 
-These run syntax, build configuration, deployment metadata, demo endpoint and selected scheduling tests. They do not emulate Samsung firmware or validate hardware wakeups, certificates or power consumption.
+These run syntax, build configuration, deployment metadata and demo endpoint checks, plus simulated cycles: diagnostics batching and fallback, manual refresh, the sleep gate and its failure paths, and a week of drift-corrected wake schedules including outages and DST. The Node tests don't depend on the host time zone. An optional browser test of the image cache needs Playwright and Chrome:
+
+```sh
+PAPERHOME_BROWSER_TESTS=1 python3 -m unittest tests.test_cache_browser -v
+```
+
+None of these emulate Samsung firmware or validate hardware wakeups, certificates or power consumption.
 
 ## Privacy and safety
 

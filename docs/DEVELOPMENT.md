@@ -11,11 +11,13 @@ Status legend: **[verified]** · **[reported]** · **[planned]**.
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --test tests/client.test.js
+node --test 'tests/*.test.js'          # Node 18+; Node 24 needs the glob, not a directory
+PAPERHOME_BROWSER_TESTS=1 python3 -m unittest tests.test_cache_browser -v   # optional, needs Playwright + Chrome
 ```
 
-- **[reported]** The Codex session on 2026-12-28 found 4/4 Python and 4/4 JS passing in a clean temporary checkout.
-- **[reported]** The private tree has per-version Node scripts (`tests/*0419.cjs`, e.g. `predict0419.cjs`, `sleep0419.cjs`, `batch0419.cjs`, `manual0419.cjs`) run as `TZ=America/Los_Angeles node tests/<name>.cjs`, plus `cache0419.py` for browser cache restore and corrupt-slot recovery. Porting them as time-zone-independent tests is part of the migration.
+- **[verified 2026-12-29]** Python: 6 tests, 5 pass and 1 skipped (the browser test is opt-in). Node: 30/30 pass, checked under TZ=America/Los_Angeles, UTC, Europe/London, Australia/Sydney and Pacific/Kiritimati.
+- The Node tests are ported from the private 0.4.19 scripts (batching, manual refresh, sleep gate, drift and schedule) and load the app through `tests/helpers.js`.
+- **[not verified here]** `tests/test_cache_browser.py` (ported from the private cache check, which passed in Chrome per the Codex session) couldn't run on the maintainer's Mac, because no complete Playwright install was available.
 - The tests don't emulate firmware, hardware wakes, signing or power. Real-device verification is a separate step that only the maintainer performs.
 
 ## 3. Build → sign → deploy

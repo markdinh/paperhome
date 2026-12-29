@@ -22,13 +22,14 @@ Detailed behavior is documented in [`backend-protocol.md`](backend-protocol.md) 
    └─ battery sample (pre-sleep) → explicit sleep   (fallback: 5-min native auto-sleep)
 ```
 
-**[verified]** for the 0.4.15 code in this tree (see `scheduling.md`). **[reported]** 0.4.16–0.4.19 add an image cache module, batched diagnostics, structured timing and image IDs, and explicit sleep after a failed download once cached art is verified. None of that is in this tree yet.
+**[verified]** for the 0.4.19 code in this tree (see `scheduling.md` and `backend-protocol.md`). Since 0.4.15 it adds the IndexedDB image cache (`cache.js`), batched diagnostics with legacy fallback, the structured `CYCLE OUTCOME` record with the `X-PaperHome-Image` identifier, and explicit sleep on a cached wake.
 
-## 2. Modules [verified, 0.4.15]
+## 2. Modules [verified, 0.4.19]
 
 | File | Responsibility |
 |---|---|
-| `index.html` | Orchestrates the cycle, network calls and display |
+| `index.html` | Orchestrates the cycle, network calls, display and diagnostics queue (batched POST with legacy GET fallback) |
+| `cache.js` | IndexedDB last-good-image cache: two slots, atomic commit, layout-isolated backup, corrupt-slot recovery |
 | `battery.js` | Samples battery and power source, computes drain statistics, rejects charging and discontinuities |
 | `clock.js` | Accepts the server reference clock (latency, Age, URL and range checks), OSD correction policy |
 | `prediction.js` | Drift model split by power source, bounded effective rate, wake-target lead |
@@ -47,14 +48,17 @@ Detailed behavior is documented in [`backend-protocol.md`](backend-protocol.md) 
 | C6 | **Signing stays out of the repo.** `tools/configure.py` produces an unsigned configured build. The maintainer signs with their own certificate. | Certificates are personal, and signed WGTs embed addresses | [verified] |
 | C7 | **Staged rollouts per display.** The server's package host can serve stable, trial or recovery packages to each display, and a signed recovery package equivalent to the previous release is kept ready. | Safe real-device trials with fast rollback | [reported] (server 2.5.0) |
 | C8 | **Keep the Samsung maintenance wake separate.** The client doesn't schedule it. | It's firmware-driven | [reported]. Planned: the server reuses the noon render for it (server Phase 4) |
-| C9 | **Diagnostics are batched (0.4.19) with legacy per-message GET kept on the server.** | Fewer requests and less radio time per wake (44 → 29 entries in the first trial) | [reported] |
+| C9 | **Diagnostics are batched (0.4.19) with legacy per-message GET kept on the server.** | Fewer requests and less radio time per wake (44 → 29 entries in the first trial) | [verified] in code. Reduction figures [reported] |
+| C10 | **Image bytes live in IndexedDB. Timers, clock and pending diagnostics stay in localStorage.** | Large PNGs exceed localStorage limits, and a failed image write must never touch scheduling state | [verified] (`cache.js`) |
+| C11 | **Start after every boot through launcher metadata** (`prelaunch.support` and related keys). | Power-button cold boots left the app stopped. Same change as public PR #2. | [verified] (`config.xml`) |
 
 ## 4. Version lineage [reported]
 
 | Line | Version | Where |
 |---|---|---|
-| Public preview (this tree) | App **0.4.15**, tag target `v0.1.0-preview` | GitHub, 1 commit |
-| Private stable | 0.4.18 (offline image cache) | Private repo, deployed |
-| Private trial | **0.4.19** (batched diagnostics, structured timing, image IDs, sleep after a failed download) | Private repo, uncommitted. On one display since 2026-12-28. |
+| Public `origin/main` | App 0.4.15, tag target `v0.1.0-preview` | GitHub, 1 commit |
+| This branch (`migration/unified-codebase`) | **0.4.19**, ported 2026-12-29 [verified] | Local, not pushed |
+| Deployed stable | 0.4.18 (offline image cache) | One display [reported] |
+| Deployed trial | 0.4.19 | One display since 2026-12-28 [reported] |
 
-The private repo keeps a source snapshot per version (`builds/v04xx/`) plus signed packages. Only the newest module set is to be ported. Snapshots and packages stay private.
+The private repo keeps a source snapshot per version (`builds/v04xx/`) plus signed packages. Only the newest module set was ported. Snapshots and packages stay private.
