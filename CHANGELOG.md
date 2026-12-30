@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.4.20 (unreleased)
+
+- **Offline wakes with a reset JavaScript clock.** On Dec 29 a display carried to another network woke five times with `Date.now()` at the epoch (1970), while Samsung's clock kept the right time. The firmware restored the JavaScript clock a few seconds into the wake, or not at all. 0.4.18 and 0.4.19 anchored the cycle clock at startup, so each of those wakes ran on 1970 time. It replaced the real wake pairs with ones roughly 2 hours apart until the display was back on its home network.
+  - If `Date.now()` is before 2026, the cycle clock now anchors to Samsung's clock minus its projected drift, and moves back to `Date.now()` as soon as the firmware restores it (`CLOCK SOURCE` log lines).
+  - On that fallback, a complete set of registered wake pairs is kept rather than rebuilt; a used slot is replaced within the drift error (about a minute after 12 hours).
+  - With neither clock usable, existing wake pairs are left untouched (`CLOCK INVALID`).
+  - A server sync or clock write during such a wake no longer saves a decades-long correction, and a stored correction over a day is ignored.
+  - Host tests reproduce the logged sessions (`tests/epoch.test.js`); they fail on 0.4.19.
 
 - `tools/wgt_sign.py`: sign a configured build with your own author and distributor certificates (Tizen Studio format, RSA-SHA512) and verify any WGT, without Tizen Studio. Tests use throwaway self-signed certificates.
 

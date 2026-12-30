@@ -35,7 +35,7 @@ html,body {
 <script src="sleep.js"></script>
 <script src="cache.js"></script>
 <script>
-var VERSION = "0.4.19";
+var VERSION = "0.4.20";
 var SERVER = PAPERHOME_CONFIG.telemetryUrl;
 var IMAGE = PAPERHOME_CONFIG.dashboardUrl;
 var KEY = "paperhome040";
@@ -358,6 +358,24 @@ function removePair(p) {
 }
 
 function replenish() {
+    if (!clockUsable()) {
+        log("CLOCK INVALID; preserving " + state.pairs.length + " known wake pairs");
+        return {total:state.pairs.filter(validPair).length,production:0};
+    }
+    // The Samsung-clock fallback is only good to tens of seconds, too coarse for the
+    // timing checks in validPair. Keep a complete registered set rather than rebuild it.
+    if (clockAnchor && clockAnchor.source === "samsung") {
+        var now = homeNow(), kept = state.pairs.filter(function(p) {
+            if (p.mode !== "relative" || p.alarm === null || p.wake === null || p.at <= now+300000) return false;
+            try { return !!tizen.alarm.get(p.alarm) && !!ep.getScheduleWakeupTime(p.wake); }
+            catch(e) { return false; }
+        });
+        if (kept.length >= FUTURE_PAIRS) {
+            log("CLOCK FALLBACK; keeping " + kept.length + " registered wake pairs");
+            kept.forEach(function(p) { log("NEXT UPDATE: " + new Date(p.at).toLocaleString() + " hardware=" + p.wake + " alarm=" + p.alarm); });
+            return {total:kept.length,production:FUTURE_PAIRS};
+        }
+    }
     var desired = nextSlots(homeNow());
     var imminent = pendingSlot(homeNow());
     if (imminent && imminent.at < desired[0]) {

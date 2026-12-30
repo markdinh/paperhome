@@ -1,15 +1,44 @@
 // Raw Date.now() remains available for diagnostics. Anchor elapsed time within a
 // cycle to the monotonic clock. Re-anchor from wall time on each wake.
+// Some offline wakes start the JavaScript clock at the epoch and restore it seconds
+// later, or not at all, while Samsung's clock keeps running. Then anchor
+// to Samsung's clock minus its last known drift, and move back once Date.now() is
+// plausible again. Without either clock, wake planning leaves existing pairs alone.
+var EARLIEST_CLOCK = Date.UTC(2026,0,1), LATEST_CLOCK = Date.UTC(2100,0,1);
 var clockAnchor = null;
+function plausibleTime(t) { return isFinite(t) && t >= EARLIEST_CLOCK && t < LATEST_CLOCK; }
 function beginClock() {
-    var offset = state.clock && state.clock.offset;
-    clockAnchor = {time: Date.now() + (Number.isFinite(offset) ? offset : 0),
-        tick:performance.now()};
+    var offset = state.clock && state.clock.offset, raw = Date.now();
+    // A real correction is seconds to minutes; one saved against an epoch clock is decades.
+    if (!Number.isFinite(offset) || Math.abs(offset) > 86400000) offset = 0;
+    clockAnchor = {time: raw + offset,
+        tick:performance.now(), source:"device"};
+    if (plausibleTime(raw)) return;
+    clockAnchor.source = "invalid";
+    try {
+        var osd = readOSD(), last = state.lastOSD411, drift = 0;
+        // A drift recorded during an epoch session is meaningless; ignore anything over a day.
+        if (last && Number.isFinite(last.offset) && Math.abs(last.offset) < 86400000 && plausibleTime(last.at)) {
+            // Project the last reading at the usual ~41 s/hour gain (see observeDrift), up to a week.
+            var elapsed = Math.max(0, Math.min(7*86400000, osd - last.offset - last.at));
+            drift = last.offset + elapsed*41/3600;
+        }
+        if (plausibleTime(osd - drift))
+            clockAnchor = {time:osd-drift, tick:performance.now(), source:"samsung"};
+    } catch(e) {}
+    if (typeof log === "function")
+        log("CLOCK SOURCE " + clockAnchor.source + " rawJS=" + raw);
 }
 function homeNow() {
     if (!clockAnchor) beginClock();
+    if ((clockAnchor.source === "samsung" || clockAnchor.source === "invalid") &&
+        plausibleTime(Date.now())) {
+        beginClock();
+        log("CLOCK SOURCE device restored rawJS=" + Date.now());
+    }
     return Math.round(clockAnchor.time + performance.now() - clockAnchor.tick);
 }
+function clockUsable() { return plausibleTime(homeNow()); }
 
 function readServer(xhr, sentTick, sentWall) {
     var tick = performance.now(), elapsed = tick - sentTick;
@@ -91,7 +120,7 @@ function clockPolicy(online, done) {
             forecast.at = homeNow();
             forecast.offset = after-forecast.at;
             verified = Math.abs(forecast.offset)<=2000;
-            state.clock.offset = homeNow()-Date.now();
+            if (plausibleTime(Date.now())) state.clock.offset = homeNow()-Date.now();
             log("CLOCK WRITE " + JSON.stringify({reason:reason,attempt:attempt,
                 beforeMs:offset,residualMs:forecast.offset,verified:verified,
                 rawJsStepMs:Math.round(Date.now()-raw-(performance.now()-tick))}));
@@ -115,7 +144,8 @@ function synchronize(sample, done) {
         try {
             if (ref) {
                 clockAnchor = ref;
-                state.clock = {offset:homeNow()-Date.now(),lastServer:homeNow()};
+                if (plausibleTime(Date.now()))
+                    state.clock = {offset:homeNow()-Date.now(),lastServer:homeNow()};
                 delete state.clockCandidate;
                 save();
             }
