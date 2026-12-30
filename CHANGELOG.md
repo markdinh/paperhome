@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.4.20 (unreleased)
+## v0.4.20 (2026-12-29)
 
 - **Offline wakes with a reset JavaScript clock.** On Dec 29 a display carried to another network woke five times with `Date.now()` at the epoch (1970), while Samsung's clock kept the right time. The firmware restored the JavaScript clock a few seconds into the wake, or not at all. 0.4.18 and 0.4.19 anchored the cycle clock at startup, so each of those wakes ran on 1970 time. It replaced the real wake pairs with ones roughly 2 hours apart until the display was back on its home network.
   - If `Date.now()` is before 2026, the cycle clock now anchors to Samsung's clock minus its projected drift, and moves back to `Date.now()` as soon as the firmware restores it (`CLOCK SOURCE` log lines).

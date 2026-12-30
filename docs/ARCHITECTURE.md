@@ -22,9 +22,9 @@ Detailed behavior is documented in [`backend-protocol.md`](backend-protocol.md) 
    └─ battery sample (pre-sleep) → explicit sleep   (fallback: 5-min native auto-sleep)
 ```
 
-**[verified]** for the 0.4.19 code in this tree (see `scheduling.md` and `backend-protocol.md`). Since 0.4.15 it adds the IndexedDB image cache (`cache.js`), batched diagnostics with legacy fallback, the structured `CYCLE OUTCOME` record with the `X-PaperHome-Image` identifier, and explicit sleep on a cached wake.
+**[verified]** for the 0.4.20 code in this tree (see `scheduling.md` and `backend-protocol.md`). Since 0.4.15 it adds the IndexedDB image cache (`cache.js`), batched diagnostics with legacy fallback, the structured `CYCLE OUTCOME` record with the `X-PaperHome-Image` identifier, and explicit sleep on a cached wake.
 
-## 2. Modules [verified, 0.4.19]
+## 2. Modules [verified, 0.4.20]
 
 | File | Responsibility |
 |---|---|
@@ -56,9 +56,7 @@ Detailed behavior is documented in [`backend-protocol.md`](backend-protocol.md) 
 
 | Line | Version | Where |
 |---|---|---|
-| Public `origin/main` | App 0.4.15, tag target `v0.1.0-preview` | GitHub, 1 commit |
-| This branch (`migration/unified-codebase`) | **0.4.19**, ported 2026-12-29 [verified] | Local, not pushed |
-| Deployed stable | 0.4.18 (offline image cache) | One display [reported] |
-| Deployed trial | 0.4.19 | One display since 2026-12-28 [reported] |
+| Public `main` | **0.4.20** (offline 1970-clock fix), released 2026-12-29 | GitHub [verified] |
+| Deployed | 0.4.20 on both displays since 2026-12-29 19:36, built from this repo | [verified] |
 
 The private repo keeps a source snapshot per version (`builds/v04xx/`) plus signed packages. Only the newest module set was ported. Snapshots and packages stay private.

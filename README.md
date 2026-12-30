@@ -2,7 +2,7 @@
 
 An experimental Tizen application for Samsung E-Paper displays (EM32DX / 32-inch EMDX). It downloads a rendered dashboard, preserves the last good image, schedules future updates, compensates for clock drift, monitors battery state and requests sleep once the next wake targets and displayed image have been checked.
 
-**Version 0.4.19** ([release notes](https://github.com/markdinh/paperhome/releases/tag/v0.4.19)). This is a source release of a working personal deployment, not a pre-signed Samsung application. The maintainer's 0.4.19 build is running as a trial on one EM32DX display, with 0.4.18 as the stable release on another. Each signed package is built from these modules with private origins through `tools/configure.py`. Other firmware and display models are unverified. This project is independent of Samsung.
+**Version 0.4.20** ([release notes](https://github.com/markdinh/paperhome/releases/tag/v0.4.20)). This is a source release of a working personal deployment, not a pre-signed Samsung application. The maintainer's two EM32DX displays run 0.4.20, built from this repository with private origins through `tools/configure.py` and signed with `tools/wgt_sign.py`. Other firmware and display models are unverified. This project is independent of Samsung.
 
 ## What it does
 
