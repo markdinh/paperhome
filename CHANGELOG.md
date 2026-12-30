@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tools/wgt_sign.py`: sign a configured build with your own author and distributor certificates (Tizen Studio format, RSA-SHA512) and verify any WGT, without Tizen Studio. Tests use throwaway self-signed certificates.
+
 ## v0.4.19 (2026-12-29)
 
 Brings the public source up to the release the maintainer runs on real displays (0.4.19 as a trial, 0.4.18 as stable). The private history has no separate source snapshots for 0.4.16 and 0.4.17. Their changes are included in the entries below.

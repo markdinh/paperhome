@@ -44,6 +44,16 @@ Use a real hostname or IPv4 in place of `YOUR_SERVER_HOST`. The output directory
 
 Install Tizen Studio with the Samsung TV and Certificate extensions, create a compatible certificate profile for your device and import or create a Tizen web application targeting the Samsung TV profile. Use the contents of the configured build directory as the application source (including its supplied `config.xml`). Build and sign a WGT using your own certificate profile. Do not reuse another person's signatures, certificate or private key.
 
+Alternatively, `tools/wgt_sign.py` signs a configured build directly with the author and distributor `.p12` files of your certificate profile, in the same RSA-SHA512 format as Tizen Studio, and checks any WGT:
+
+```bash
+pip install lxml cryptography
+python3 tools/wgt_sign.py sign build/app build/PaperHome.wgt --author author.p12 --distributor distributor.p12
+python3 tools/wgt_sign.py verify build/PaperHome.wgt
+```
+
+It asks for each certificate password on the terminal and never stores it. Write the package outside the repository. It is tested on EM32DX firmware with Samsung-issued certificates; a device still accepts only packages signed with a certificate profile it trusts.
+
 Consult Samsung's official documentation:
 
 - [Creating certificates](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html?device=signage)
